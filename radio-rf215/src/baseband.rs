@@ -158,7 +158,7 @@ where
     pub fn configure(&mut self, modulation: &Modulation) -> Result<(), RadioError> {
         let phy_type: u8 = match modulation {
             Modulation::Off => 0x00,
-            Modulation::Fsk => 0x01,
+            Modulation::Fsk(_) => 0x01,
             Modulation::Ofdm(_) => 0x02,
             Modulation::Qpsk(_) => 0x03,
         };

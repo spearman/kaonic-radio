@@ -6,8 +6,8 @@ use radio_common::{
     Accelerator, Antenna, RadioBand, RadioConfig,
     frequency::{BandwidthFilter, Hertz},
     modulation::{
-        Modulation, OfdmBandwidthOption, OfdmMcs, OfdmModulation, QpskChipFrequency,
-        QpskModulation, QpskRateMode,
+        FskModIndex, FskModulation, FskSymbolRate, Modulation, OfdmBandwidthOption, OfdmMcs,
+        OfdmModulation, QpskChipFrequency, QpskModulation, QpskRateMode,
     },
 };
 use tokio::sync::broadcast;
@@ -136,6 +136,37 @@ fn qpsk_mode_to_u32(mode: &QpskRateMode) -> u32 {
     }
 }
 
+fn fsk_srate_from_u32(v: u32) -> FskSymbolRate {
+    match v {
+        0 => FskSymbolRate::K50,
+        1 => FskSymbolRate::K100,
+        2 => FskSymbolRate::K150,
+        3 => FskSymbolRate::K200,
+        4 => FskSymbolRate::K300,
+        5 => FskSymbolRate::K400,
+        _ => FskSymbolRate::K50,
+    }
+}
+
+fn fsk_srate_to_u32(srate: &FskSymbolRate) -> u32 {
+    *srate as u32
+}
+
+/// `midx` is the FSKC0.MIDX register value: 1 = 0.5, 3 = 1.0 (the two indices supported).
+fn fsk_mod_idx_from_u32(v: u32) -> FskModIndex {
+    match v {
+        1 => FskModIndex::Half,
+        _ => FskModIndex::Full,
+    }
+}
+
+fn fsk_mod_idx_to_u32(mod_idx: &FskModIndex) -> u32 {
+    match mod_idx {
+        FskModIndex::Half => 1,
+        FskModIndex::Full => 3,
+    }
+}
+
 fn acceleration_from_proto(v: i32) -> Accelerator {
     match ProtoAcceleration::try_from(v) {
         Ok(ProtoAcceleration::Hardware) => Accelerator::Hardware,
@@ -192,7 +223,11 @@ fn modulation_to_proto(module: i32, modulation: &Modulation) -> RadioModulation 
             rate_mode: qpsk_mode_to_u32(&q.mode),
             tx_power: q.tx_power as u32,
         })),
-        Modulation::Fsk => Some(ProtoModulation::Fsk(RadioModulationFsk::default())),
+        Modulation::Fsk(fsk) => Some(ProtoModulation::Fsk(RadioModulationFsk {
+            srate: fsk_srate_to_u32(&fsk.srate),
+            midx: fsk_mod_idx_to_u32(&fsk.mod_idx),
+            ..Default::default()
+        })),
         Modulation::Off => None,
     };
     RadioModulation {
@@ -214,7 +249,12 @@ fn modulation_from_proto(req: &RadioModulation) -> Modulation {
             mode: qpsk_mode_from_u32(q.rate_mode),
             tx_power: u8::try_from(q.tx_power).unwrap_or(u8::MAX),
         }),
-        Some(ProtoModulation::Fsk(_)) => Modulation::Fsk,
+        // The FSK message has no tx_power field: the default is used (then capped to the board limit).
+        Some(ProtoModulation::Fsk(f)) => Modulation::Fsk(FskModulation {
+            srate: fsk_srate_from_u32(f.srate),
+            mod_idx: fsk_mod_idx_from_u32(f.midx),
+            ..Default::default()
+        }),
         None => Modulation::Off,
     }
 }

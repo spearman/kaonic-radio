@@ -265,7 +265,7 @@ impl Transceiver {
                 self.set(Attr::QpskMode, qpsk.mode as u32)?;
                 self.set(Attr::TxPower, u32::from(qpsk.tx_power))
             }
-            Modulation::Off | Modulation::Fsk => Err(KaonicError::NotSupported),
+            Modulation::Off | Modulation::Fsk(_) => Err(KaonicError::NotSupported),
         }
     }
 
