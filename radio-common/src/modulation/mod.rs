@@ -3,8 +3,6 @@ mod qpsk;
 
 use core::fmt;
 
-use serde::{Deserialize, Serialize};
-
 pub use ofdm::*;
 pub use qpsk::*;
 
@@ -12,7 +10,8 @@ pub use qpsk::*;
 /// and 400 ksymbol/s).
 pub const FSK_SYMBOL_RATE_COUNT: usize = 6;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Modulation {
     Off,
     Ofdm(OfdmModulation),

@@ -1,7 +1,6 @@
-use serde::{Deserialize, Serialize};
-
 /// Frequency band of a radio module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RadioBand {
     /// sub-GHz band (RF09 transceiver)
     Band09,
@@ -10,7 +9,8 @@ pub enum RadioBand {
 }
 
 /// Antenna selection for a frequency band.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Antenna {
     /// On-board (chip/PCB) antenna
     Internal,

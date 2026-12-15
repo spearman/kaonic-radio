@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), no_std)]
+
 pub mod accelerator;
 pub mod antenna;
 pub mod frequency;

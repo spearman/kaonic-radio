@@ -7,5 +7,5 @@ edition = "2021"
 embedded-hal = "1.0.0"
 
 
-radio-common = { path="../radio-common/" }
+radio-common = { path = "../radio-common/", default-features = false }
 

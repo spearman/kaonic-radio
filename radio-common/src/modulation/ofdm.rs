@@ -1,7 +1,6 @@
-use serde::{Deserialize, Serialize};
-
 ///  Modulation and Coding Scheme
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum OfdmMcs {
     BpskC1_2_4x = 0x00, // BPSK, coding rate 1/2, 4 x frequency repetition
@@ -18,7 +17,8 @@ impl OfdmMcs {
     pub const COUNT: usize = 7;
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum OfdmBandwidthOption {
     Option1 = 0x00,
@@ -40,7 +40,8 @@ impl OfdmBandwidthOption {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct OfdmModulation {
     pub mcs: OfdmMcs,
     pub opt: OfdmBandwidthOption,
