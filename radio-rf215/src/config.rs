@@ -1,10 +1,8 @@
-use radio_common::{
-    modulation::{OfdmBandwidthOption, QpskChipFrequency},
-    Modulation,
-};
-
 use crate::{
     bus::Bus,
+    fsk_frontend,
+    modulation::{self, Modulation},
+    ofdm_frontend,
     radio::{
         AgcAverageTime, AgcTargetLevel, FrequencySampleRate, PaCur, PaRampTime,
         RadioTransreceiverConfig, ReceiverBandwidth, RelativeCutOff, TransmitterCutOff,
@@ -14,6 +12,23 @@ use crate::{
 
 pub trait TransreceiverConfigurator {
     fn create_modulation_config(&self, modulation: &Modulation) -> RadioTransreceiverConfig;
+}
+
+fn apply_ofdm_common(
+    trx_config: &mut RadioTransreceiverConfig,
+    ofdm: &modulation::OfdmModulation,
+    subghz: bool,
+) {
+    trx_config.edd = core::time::Duration::from_micros(960);
+    ofdm_frontend::apply_ofdm_agc(&mut trx_config.agc_control);
+    ofdm_frontend::apply_ofdm_tx(&mut trx_config.tx_config, ofdm.opt);
+    if subghz {
+        ofdm_frontend::apply_ofdm_subghz_rx(&mut trx_config.rx_config, ofdm.opt);
+    } else {
+        // K1L 2.4 GHz path: OFDMC.LFO = 0 per datasheet Table 6-93.
+        ofdm_frontend::apply_ofdm_band24_rx(&mut trx_config.rx_config, ofdm.opt, false);
+    }
+    trx_config.tx_config.power = ofdm.tx_power;
 }
 
 // Recommended configuration for sub-GHz band
@@ -26,63 +41,14 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band09, I> {
         let agc_gain = &mut trx_config.agc_gain;
 
         match modulation {
-            Modulation::Ofdm(ofdm) => {
-                // Table 6-90. Recommended Transmitter Frontend Configuration
-                // Table 6-93. Recommended PHY Receiver and Digital Frontend Configuration
-
-                trx_config.edd = core::time::Duration::from_micros(960);
-                agc_control.average_time = crate::radio::AgcAverageTime::Samples8;
-                agc_control.agc_input = false;
-
-                match ofdm.opt {
-                    OfdmBandwidthOption::Option1 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate1333kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut1_000;
-                        tx_config.lpfcut = TransmitterCutOff::Flc800kHz;
-
-                        rx_config.rcut = RelativeCutOff::Fcut1_000;
-                        rx_config.bw = ReceiverBandwidth::Bw1250kHzIf2000kHz;
-                        rx_config.if_shift = true;
-                    }
-                    OfdmBandwidthOption::Option2 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate1333kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut0_750;
-                        tx_config.lpfcut = TransmitterCutOff::Flc500kHz;
-
-                        rx_config.rcut = RelativeCutOff::Fcut0_500;
-                        rx_config.bw = ReceiverBandwidth::Bw800kHzIf1000kHz;
-                        rx_config.if_shift = true;
-                    }
-                    OfdmBandwidthOption::Option3 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate666kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut0_750;
-                        tx_config.lpfcut = TransmitterCutOff::Flc250kHz;
-
-                        rx_config.rcut = RelativeCutOff::Fcut0_500;
-                        rx_config.bw = ReceiverBandwidth::Bw400kHzIf500kHz;
-                        rx_config.if_shift = false;
-                    }
-                    OfdmBandwidthOption::Option4 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate666kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut0_500;
-                        tx_config.lpfcut = TransmitterCutOff::Flc160kHz;
-
-                        rx_config.rcut = RelativeCutOff::Fcut0_375;
-                        rx_config.bw = ReceiverBandwidth::Bw250kHzIf250kHz;
-                        rx_config.if_shift = true;
-                    }
-                };
-
-                rx_config.sr = tx_config.sr;
-                tx_config.power = ofdm.tx_power;
-            }
+            Modulation::Ofdm(ofdm) => apply_ofdm_common(&mut trx_config, ofdm, true),
             Modulation::Qpsk(qpsk) => {
                 // Table 6-106. O-QPSK Receiver Frontend Configuration (AGC Settings)
                 agc_control.enabled = true;
                 agc_gain.target_level = AgcTargetLevel::TargetN30dB;
 
                 match qpsk.fchip {
-                    QpskChipFrequency::Fchip100 => {
+                    modulation::QpskChipFrequency::Fchip100 => {
                         agc_control.average_time = AgcAverageTime::Samples32;
 
                         tx_config.sr = FrequencySampleRate::SampleRate400kHz;
@@ -97,7 +63,7 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band09, I> {
 
                         trx_config.edd = core::time::Duration::from_micros(10 * 128);
                     }
-                    QpskChipFrequency::Fchip200 => {
+                    modulation::QpskChipFrequency::Fchip200 => {
                         agc_control.average_time = AgcAverageTime::Samples32;
 
                         tx_config.paramp = PaRampTime::Paramp16;
@@ -112,7 +78,7 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band09, I> {
 
                         trx_config.edd = core::time::Duration::from_micros(5 * 128);
                     }
-                    QpskChipFrequency::Fchip1000 => {
+                    modulation::QpskChipFrequency::Fchip1000 => {
                         agc_control.average_time = AgcAverageTime::Samples8;
 
                         tx_config.paramp = PaRampTime::Paramp4;
@@ -127,7 +93,7 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band09, I> {
 
                         trx_config.edd = core::time::Duration::from_micros(4 * 128);
                     }
-                    QpskChipFrequency::Fchip2000 => {
+                    modulation::QpskChipFrequency::Fchip2000 => {
                         agc_control.average_time = AgcAverageTime::Samples8;
 
                         tx_config.paramp = PaRampTime::Paramp4;
@@ -145,6 +111,9 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band09, I> {
                 }
 
                 tx_config.power = qpsk.tx_power;
+            }
+            Modulation::Fsk(fsk) => {
+                fsk_frontend::apply_fsk_trx(&mut trx_config, fsk, true);
             }
             _ => {}
         }
@@ -165,90 +134,13 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band24, I> {
         let agc_gain = &mut trx_config.agc_gain;
 
         match modulation {
-            Modulation::Ofdm(ofdm) => {
-                // Table 6-90. Recommended Transmitter Frontend Configuration
-                // Table 6-93. Recommended PHY Receiver and Digital Frontend Configuration
-
-                trx_config.edd = core::time::Duration::from_micros(960);
-                agc_control.average_time = crate::radio::AgcAverageTime::Samples8;
-                agc_control.agc_input = false;
-
-                // TODO: Configure OFDM.LFO (Reception with Low Frequency Offset)
-                let ofdm_lfo = false;
-
-                match ofdm.opt {
-                    OfdmBandwidthOption::Option1 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate1333kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut1_000;
-                        tx_config.lpfcut = TransmitterCutOff::Flc800kHz;
-
-                        if !ofdm_lfo {
-                            rx_config.rcut = RelativeCutOff::Fcut1_000;
-                            rx_config.bw = ReceiverBandwidth::Bw1600kHzIf2000kHz;
-                            rx_config.if_shift = true;
-                        } else {
-                            rx_config.rcut = RelativeCutOff::Fcut1_000;
-                            rx_config.bw = ReceiverBandwidth::Bw1250kHzIf2000kHz;
-                            rx_config.if_shift = true;
-                        }
-                    }
-                    OfdmBandwidthOption::Option2 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate1333kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut0_750;
-                        tx_config.lpfcut = TransmitterCutOff::Flc500kHz;
-
-                        if !ofdm_lfo {
-                            rx_config.rcut = RelativeCutOff::Fcut0_500;
-                            rx_config.bw = ReceiverBandwidth::Bw800kHzIf1000kHz;
-                            rx_config.if_shift = true;
-                        } else {
-                            rx_config.rcut = RelativeCutOff::Fcut0_500;
-                            rx_config.bw = ReceiverBandwidth::Bw800kHzIf1000kHz;
-                            rx_config.if_shift = true;
-                        }
-                    }
-                    OfdmBandwidthOption::Option3 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate666kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut0_750;
-                        tx_config.lpfcut = TransmitterCutOff::Flc250kHz;
-
-                        if !ofdm_lfo {
-                            rx_config.rcut = RelativeCutOff::Fcut0_750;
-                            rx_config.bw = ReceiverBandwidth::Bw500kHzIf500kHz;
-                            rx_config.if_shift = true;
-                        } else {
-                            rx_config.rcut = RelativeCutOff::Fcut0_500;
-                            rx_config.bw = ReceiverBandwidth::Bw400kHzIf500kHz;
-                            rx_config.if_shift = false;
-                        }
-                    }
-                    OfdmBandwidthOption::Option4 => {
-                        tx_config.sr = FrequencySampleRate::SampleRate666kHz;
-                        tx_config.rcut = RelativeCutOff::Fcut0_500;
-                        tx_config.lpfcut = TransmitterCutOff::Flc160kHz;
-
-                        if !ofdm_lfo {
-                            rx_config.rcut = RelativeCutOff::Fcut0_375;
-                            rx_config.bw = ReceiverBandwidth::Bw320kHzIf500kHz;
-                            rx_config.if_shift = false;
-                        } else {
-                            rx_config.rcut = RelativeCutOff::Fcut0_375;
-                            rx_config.bw = ReceiverBandwidth::Bw250kHzIf250kHz;
-                            rx_config.if_shift = true;
-                        }
-                    }
-                };
-
-                rx_config.sr = tx_config.sr;
-                tx_config.power = ofdm.tx_power;
-            }
+            Modulation::Ofdm(ofdm) => apply_ofdm_common(&mut trx_config, ofdm, false),
             Modulation::Qpsk(qpsk) => {
-                // Table 6-106. O-QPSK Receiver Frontend Configuration (AGC Settings)
                 agc_control.enabled = true;
                 agc_gain.target_level = AgcTargetLevel::TargetN30dB;
 
                 match qpsk.fchip {
-                    QpskChipFrequency::Fchip100 => {
+                    modulation::QpskChipFrequency::Fchip100 => {
                         agc_control.average_time = AgcAverageTime::Samples32;
 
                         tx_config.sr = FrequencySampleRate::SampleRate400kHz;
@@ -263,7 +155,7 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band24, I> {
 
                         trx_config.edd = core::time::Duration::from_micros(10 * 128);
                     }
-                    QpskChipFrequency::Fchip200 => {
+                    modulation::QpskChipFrequency::Fchip200 => {
                         agc_control.average_time = AgcAverageTime::Samples32;
 
                         tx_config.paramp = PaRampTime::Paramp16;
@@ -278,7 +170,7 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band24, I> {
 
                         trx_config.edd = core::time::Duration::from_micros(5 * 128);
                     }
-                    QpskChipFrequency::Fchip1000 => {
+                    modulation::QpskChipFrequency::Fchip1000 => {
                         agc_control.average_time = AgcAverageTime::Samples8;
 
                         tx_config.paramp = PaRampTime::Paramp4;
@@ -293,7 +185,7 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band24, I> {
 
                         trx_config.edd = core::time::Duration::from_micros(4 * 128);
                     }
-                    QpskChipFrequency::Fchip2000 => {
+                    modulation::QpskChipFrequency::Fchip2000 => {
                         agc_control.average_time = AgcAverageTime::Samples8;
 
                         tx_config.paramp = PaRampTime::Paramp4;
@@ -311,6 +203,9 @@ impl<I: Bus + Clone> TransreceiverConfigurator for Transreceiver<Band24, I> {
                 }
 
                 tx_config.power = qpsk.tx_power;
+            }
+            Modulation::Fsk(fsk) => {
+                fsk_frontend::apply_fsk_trx(&mut trx_config, fsk, false);
             }
             _ => {}
         }

@@ -150,6 +150,7 @@ impl From<RadioError> for KaonicError {
             RadioError::IncorrectState => Self::HardwareError,
             RadioError::CommunicationFailure => Self::HardwareError,
             RadioError::Timeout => Self::Timeout,
+            RadioError::PllLock => Self::HardwareError,
         }
     }
 }

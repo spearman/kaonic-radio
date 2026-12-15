@@ -1,6 +1,7 @@
 use core::marker::PhantomData;
 
-use radio_common::{frequency::RadioChannel, Hertz, RadioConfig};
+pub use radio_common::frequency::RadioChannel;
+use radio_common::{Hertz, RadioConfig};
 
 use crate::{
     bus::Bus,
@@ -204,6 +205,8 @@ pub struct RadioTransmitterConfig {
     pub paramp: PaRampTime,
     pub pacur: PaCur,
     pub power: u8,
+    /// FSK: set TXDFE.DM together with BBC FSKDM.EN.
+    pub direct_modulation: bool,
 }
 
 impl Default for RadioTransmitterConfig {
@@ -215,6 +218,7 @@ impl Default for RadioTransmitterConfig {
             paramp: PaRampTime::Paramp4,
             pacur: PaCur::NoReduction,
             power: 1,
+            direct_modulation: false,
         }
     }
 }
@@ -323,6 +327,7 @@ where
     _band: PhantomData<B>,
     bus: I,
     irqs: RadioInterruptMask,
+    pll: PllLoopBandwidth,
 }
 
 impl<B, I> Radio<B, I>
@@ -335,6 +340,7 @@ where
             _band: PhantomData::default(),
             bus,
             irqs: RadioInterruptMask::new(),
+            pll: PllLoopBandwidth::Default,
         }
     }
 
@@ -456,15 +462,7 @@ where
         Ok(())
     }
 
-    pub fn set_pll(&mut self, pll: PllLoopBandwidth) -> Result<(), RadioError> {
-        self.bus
-            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_PLL), pll as u8)?;
-
-        Ok(())
-    }
-
-    /// Configures Radio for a specific frequency, spacing and channel
-    pub fn set_frequency(&mut self, config: &RadioConfig) -> Result<(), RadioError> {
+    fn validate_frequency_config(config: &RadioConfig) -> Result<(), RadioError> {
         if config.freq < B::MIN_FREQUENCY
             || config.freq > B::MAX_FREQUENCY
             || config.freq < B::FREQUENCY_OFFSET
@@ -476,14 +474,21 @@ where
             return Err(RadioError::IncorrectConfig);
         }
 
-        let cs = config.channel_spacing.as_hz() as u32 / regs::RG_RFXX_FREQ_RESOLUTION_HZ;
+        let cs = config.channel_spacing.as_hz() / regs::RG_RFXX_FREQ_RESOLUTION_HZ as u64;
         if cs > 0xFF {
             return Err(RadioError::IncorrectConfig);
         }
 
+        Ok(())
+    }
+
+    /// Write full frequency/channel registers (no state change).
+    pub fn write_frequency_regs(&mut self, config: &RadioConfig) -> Result<(), RadioError> {
+        Self::validate_frequency_config(config)?;
+
+        let cs = config.channel_spacing.as_hz() as u32 / regs::RG_RFXX_FREQ_RESOLUTION_HZ;
         let freq = (config.freq.as_hz() - B::FREQUENCY_OFFSET.as_hz()) as u32
             / regs::RG_RFXX_FREQ_RESOLUTION_HZ;
-
         if freq > u16::MAX as u32 {
             return Err(RadioError::IncorrectConfig);
         }
@@ -494,14 +499,84 @@ where
         self.bus
             .write_reg_u16(Self::abs_reg(regs::RG_RFXX_CCF0L), freq as u16)?;
 
-        let channel = config.channel.to_le_bytes();
+        self.write_channel_regs(config.channel)?;
 
         self.bus
-            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_CNL), channel[0])?;
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_PLL), self.pll as u8)?;
+
+        Ok(())
+    }
+
+    /// Hop-only: update channel index registers (fixed base + spacing).
+    pub fn write_channel_regs(&mut self, channel: RadioChannel) -> Result<(), RadioError> {
+        if channel > B::MAX_CHANNEL {
+            return Err(RadioError::IncorrectConfig);
+        }
+
+        let ch = channel.to_le_bytes();
+
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_CNL), ch[0])?;
 
         // Using IEEE-compliant Scheme
         self.bus
-            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_CNM), 0x00 | channel[1])?;
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_CNM), 0x00 | ch[1])?;
+
+        Ok(())
+    }
+
+    /// Sets the PLL loop bandwidth, written now and with every later frequency write.
+    pub fn set_pll(&mut self, pll: PllLoopBandwidth) -> Result<(), RadioError> {
+        self.pll = pll;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_PLL), pll as u8)?;
+
+        Ok(())
+    }
+
+    /// Configures Radio for a specific frequency, spacing and channel
+    pub fn set_frequency(&mut self, config: &RadioConfig) -> Result<(), RadioError> {
+        self.write_frequency_regs(config)
+    }
+
+    /// Fast in-state PLL retune: TXPREP + register write + TRXRDY wait.
+    /// When `channel_only` is true, only CNL/CNM are written (FHSS hop).
+    pub fn retune_frequency(
+        &mut self,
+        config: &RadioConfig,
+        channel_only: bool,
+        return_to_rx: bool,
+    ) -> Result<(), RadioError> {
+        const RETUNE_TIMEOUT: core::time::Duration = core::time::Duration::from_millis(2);
+
+        self.change_state(RETUNE_TIMEOUT, RadioState::TrxPrep)?;
+
+        if channel_only {
+            Self::validate_frequency_config(config)?;
+            self.write_channel_regs(config.channel)?;
+        } else {
+            self.write_frequency_regs(config)?;
+        }
+
+        self.update_frequency()?;
+        let _ = self.clear_irqs();
+
+        let irq_mask = RadioInterruptMask::new()
+            .add_irq(regs::RadioInterrupt::TransceiverReady)
+            .add_irq(regs::RadioInterrupt::TransceiverError)
+            .build();
+
+        if let Some(irqs) = self.wait_any_irq(irq_mask, RETUNE_TIMEOUT) {
+            if irqs.has_irq(regs::RadioInterrupt::TransceiverError) {
+                return Err(RadioError::PllLock);
+            }
+        } else {
+            return Err(RadioError::Timeout);
+        }
+
+        if return_to_rx {
+            self.receive()?;
+        }
 
         Ok(())
     }
@@ -513,6 +588,8 @@ where
         Ok(())
     }
 
+    /// Read the RFn_RSSI register (valid in RX): signed dBm (two's complement); 127 means
+    /// no valid value.
     pub fn read_rssi(&mut self) -> Result<i8, RadioError> {
         let value = self.bus.read_reg_u8(Self::abs_reg(regs::RG_RFXX_RSSI))?;
         let rssi = value as i8;
@@ -522,6 +599,19 @@ where
         }
 
         Ok(rssi)
+    }
+
+    /// Raw RSSI register byte (127 = invalid / not in RX).
+    pub fn read_rssi_raw(&mut self) -> Result<u8, RadioError> {
+        let value = self.bus.read_reg_u8(Self::abs_reg(regs::RG_RFXX_RSSI))?;
+        if value >= 127 {
+            return Err(RadioError::IncorrectState);
+        }
+        Ok(value)
+    }
+
+    pub fn rssi_dbm_from_raw(raw: u8) -> i8 {
+        -((raw as i16) / 2) as i8
     }
 
     pub fn read_edv(&mut self) -> Result<i8, RadioError> {
@@ -632,9 +722,12 @@ where
         {
             let mut txdfe = self.bus.read_reg_u8(Self::abs_reg(regs::RG_RFXX_TXDFE))?;
 
-            // Clear SR and RCUT bits
-            txdfe = txdfe & 0b0001_0000;
+            // Clear SR/RCUT/DM, then apply config.
+            txdfe = txdfe & 0b0000_0000;
             txdfe = txdfe | (config.sr as u8) | ((config.rcut as u8) << 5);
+            if config.direct_modulation {
+                txdfe |= 0b0001_0000;
+            }
 
             self.bus
                 .write_reg_u8(Self::abs_reg(regs::RG_RFXX_TXDFE), txdfe)?;
@@ -723,6 +816,32 @@ where
         Ok(self)
     }
 
+    /// Enable a continuous-wave (unmodulated carrier) test signal by overriding
+    /// the transmitter I/Q DAC with constant values. The carrier appears at the
+    /// configured channel frequency once the transceiver enters the TX state.
+    ///
+    /// The baseband should be disabled first (so it does not drive the DAC).
+    /// Bit 7 of each register enables the override; the lower 7 bits are the
+    /// constant DAC value (recommended I=0x7E, Q=0x3F for a single tone).
+    pub fn start_cw(&mut self) -> Result<(), RadioError> {
+        const ENABLE: u8 = 0x80;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_TXDACI), ENABLE | 0x7E)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_TXDACQ), ENABLE | 0x3F)?;
+        Ok(())
+    }
+
+    /// Disable the CW DAC override and return the transmitter DAC to normal
+    /// (baseband-driven) operation.
+    pub fn stop_cw(&mut self) -> Result<(), RadioError> {
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_TXDACI), 0x00)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_RFXX_TXDACQ), 0x00)?;
+        Ok(())
+    }
+
     pub fn set_agc_control(&mut self, agc_control: &AgcReceiverControl) -> Result<(), RadioError> {
         let mut agcc = 0u8;
 
@@ -797,8 +916,8 @@ where
         Ok(())
     }
 
-    pub fn check_band(freq: Hertz) -> bool {
-        (freq <= B::MAX_FREQUENCY) && (freq >= B::MIN_FREQUENCY)
+    pub const fn check_band(freq: Hertz) -> bool {
+        (freq.as_hz() <= B::MAX_FREQUENCY.as_hz()) && (freq.as_hz() >= B::MIN_FREQUENCY.as_hz())
     }
 
     /// Returns absolute register address for a specified `Band`

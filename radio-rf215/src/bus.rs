@@ -4,6 +4,41 @@ use embedded_hal::spi::{self, SpiDevice};
 
 use crate::regs::{RegisterAddress, RegisterValue, RG_OP_READ, RG_OP_WRITE};
 
+const fn parse_burst_max(s: &str) -> usize {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut v = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c < b'0' || c > b'9' {
+            break;
+        }
+        v = v.saturating_mul(10).saturating_add((c - b'0') as usize);
+        i += 1;
+    }
+    v
+}
+
+/// Max payload bytes per CS assertion, set at compile time with the `SPI_BURST_MAX` environment
+/// variable. Unset (or 0): no limit, one transaction per transfer. Kaonic-1L builds with 256
+/// (long bursts @ 12 MHz); bench builds above ~13 MHz use 1.
+const SPI_BURST_MAX: usize = {
+    match option_env!("SPI_BURST_MAX") {
+        Some(s) => {
+            let v = parse_burst_max(s);
+            if v == 0 {
+                usize::MAX
+            } else {
+                v
+            }
+        }
+        None => usize::MAX,
+    }
+};
+
+/// SEL high time between chunked bursts (AT86RF215 t8; used when `SPI_BURST_MAX` < len).
+const SPI_BURST_GAP: Duration = Duration::from_micros(10);
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum BusError {
     CommunicationFailure,
@@ -132,6 +167,36 @@ where
     }
 }
 
+impl<S, I, C, R> SpiBus<S, I, C, R>
+where
+    S: SpiDevice,
+    I: BusInterrupt,
+    C: BusClock,
+    R: BusReset,
+{
+    fn write_burst(
+        &mut self,
+        addr: RegisterAddress,
+        values: &[RegisterValue],
+    ) -> Result<(), BusError> {
+        let addr = (addr | RG_OP_WRITE).to_be_bytes();
+        self.spi
+            .transaction(&mut [spi::Operation::Write(&addr), spi::Operation::Write(values)])
+            .map_err(|_| BusError::Timeout)
+    }
+
+    fn read_burst(
+        &mut self,
+        addr: RegisterAddress,
+        values: &mut [RegisterValue],
+    ) -> Result<(), BusError> {
+        let addr = (addr | RG_OP_READ).to_be_bytes();
+        self.spi
+            .transaction(&mut [spi::Operation::Write(&addr), spi::Operation::Read(values)])
+            .map_err(|_| BusError::Timeout)
+    }
+}
+
 impl<S, I, C, R> Bus for SpiBus<S, I, C, R>
 where
     S: SpiDevice,
@@ -144,11 +209,19 @@ where
         addr: RegisterAddress,
         values: &[RegisterValue],
     ) -> Result<(), BusError> {
-        let addr = (addr | RG_OP_WRITE).to_be_bytes();
-
-        self.spi
-            .transaction(&mut [spi::Operation::Write(&addr), spi::Operation::Write(&values)])
-            .map_err(|_| BusError::Timeout)
+        if values.is_empty() {
+            return Ok(());
+        }
+        let mut off = 0usize;
+        while off < values.len() {
+            let end = off.saturating_add(SPI_BURST_MAX).min(values.len());
+            self.write_burst(addr + off as RegisterAddress, &values[off..end])?;
+            off = end;
+            if off < values.len() {
+                self.clock.delay(SPI_BURST_GAP);
+            }
+        }
+        Ok(())
     }
 
     fn read_regs(
@@ -156,11 +229,19 @@ where
         addr: RegisterAddress,
         values: &mut [RegisterValue],
     ) -> Result<(), BusError> {
-        let addr = (addr | RG_OP_READ).to_be_bytes();
-
-        self.spi
-            .transaction(&mut [spi::Operation::Write(&addr), spi::Operation::Read(values)])
-            .map_err(|_| BusError::Timeout)
+        if values.is_empty() {
+            return Ok(());
+        }
+        let mut off = 0usize;
+        while off < values.len() {
+            let end = off.saturating_add(SPI_BURST_MAX).min(values.len());
+            self.read_burst(addr + off as RegisterAddress, &mut values[off..end])?;
+            off = end;
+            if off < values.len() {
+                self.clock.delay(SPI_BURST_GAP);
+            }
+        }
+        Ok(())
     }
 
     fn wait_interrupt(&mut self, timeout: Option<Duration>) -> bool {

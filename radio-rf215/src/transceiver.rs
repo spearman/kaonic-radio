@@ -1,8 +1,9 @@
-use radio_common::{Hertz, Modulation, RadioChannel, RadioConfig};
-
 use crate::baseband::{Baseband, BasebandAutoMode, BasebandFrame};
 use crate::bus::Bus;
 use crate::error::RadioError;
+use crate::modulation::{self};
+use radio_common::{Hertz, RadioChannel, RadioConfig};
+
 use crate::radio::{Band, Radio, RadioState, RadioTransreceiverConfig};
 use crate::regs::{
     self, BasebandInterrupt, BasebandInterruptMask, RadioInterruptMask, RegisterAddress,
@@ -22,7 +23,7 @@ impl Band for Band09 {
     const BASEBAND_IRQ_ADDRESS: RegisterAddress = regs::RG_BBC0_IRQS;
     const MIN_FREQUENCY: Hertz = Hertz::new(389_500_000);
     const MAX_FREQUENCY: Hertz = Hertz::new(1_020_000_000);
-    const FREQUENCY_OFFSET: Hertz = Hertz(0);
+    const FREQUENCY_OFFSET: Hertz = Hertz::new(0);
     const MAX_CHANNEL: RadioChannel = 255;
 }
 
@@ -67,7 +68,16 @@ impl<B: Band, I: Bus + Clone> Transreceiver<B, I> {
         Ok(())
     }
 
-    pub fn check_band(&self, freq: Hertz) -> bool {
+    /// Fast FHSS retune: stay in TXPREP, write channel, wait TRXRDY, return to RX.
+    pub fn retune_frequency(
+        &mut self,
+        config: &RadioConfig,
+        channel_only: bool,
+    ) -> Result<(), RadioError> {
+        self.radio.retune_frequency(config, channel_only, true)
+    }
+
+    pub const fn check_band(&self, freq: Hertz) -> bool {
         Radio::<B, I>::check_band(freq)
     }
 
@@ -140,7 +150,10 @@ impl<B: Band, I: Bus + Clone> Transreceiver<B, I> {
         // baseband decodes/receives any frame during the ED measurement.
         self.baseband.disable()?;
 
-        self.start_receive()?;
+        self.baseband.load_tx(frame)?;
+
+        self.radio
+            .change_state(CHANGE_STATE_DURATION, RadioState::Rx)?;
 
         // NOTE: Do not use procedure CCATX together with procedure Transmit and Switch to Receive (TX2RX)
         self.baseband.set_auto_mode(BasebandAutoMode {
@@ -156,8 +169,6 @@ impl<B: Band, I: Bus + Clone> Transreceiver<B, I> {
 
         self.radio
             .set_ed_mode(crate::radio::EnergyDetectionMode::Single)?;
-
-        self.baseband.load_tx(frame)?;
 
         let mut transmitted = false;
 
@@ -187,20 +198,40 @@ impl<B: Band, I: Bus + Clone> Transreceiver<B, I> {
         }
     }
 
+    /// Receive one frame. Returns last-packet RSSI in dBm (read before buffer unload).
     pub fn bb_receive(
         &mut self,
         frame: &mut BasebandFrame,
         timeout: core::time::Duration,
-    ) -> Result<(), RadioError> {
+    ) -> Result<i8, RadioError> {
         if self
             .baseband
             .wait_irq(BasebandInterrupt::ReceiverFrameEnd, timeout)
         {
+            let rssi = self.read_rx_rssi_dbm();
             self.baseband.load_rx(frame)?;
-            Ok(())
+            Ok(rssi)
         } else {
             Err(RadioError::Timeout)
         }
+    }
+
+    /// RSSI from RFXX register; EDV/raw fallbacks when register is stale (127).
+    fn read_rx_rssi_dbm(&mut self) -> i8 {
+        if let Ok(v) = self.radio.read_rssi() {
+            return v;
+        }
+        if let Ok(raw) = self.radio.read_rssi_raw() {
+            if raw < 127 {
+                return Radio::<B, I>::rssi_dbm_from_raw(raw);
+            }
+        }
+        if let Ok(edv) = self.radio.read_edv() {
+            if edv < 0 {
+                return edv;
+            }
+        }
+        i8::MIN
     }
 
     pub fn start_receive(&mut self) -> Result<(), RadioError> {
@@ -216,7 +247,7 @@ impl<B: Band, I: Bus + Clone> Transreceiver<B, I> {
 
     pub fn configure(
         &mut self,
-        modulation: &Modulation,
+        modulation: &modulation::Modulation,
         trx_config: &RadioTransreceiverConfig,
     ) -> Result<(), RadioError> {
         self.radio

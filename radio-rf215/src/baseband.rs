@@ -1,14 +1,11 @@
 use core::marker::PhantomData;
 
-use radio_common::{
-    modulation::{OfdmModulation, QpskModulation},
-    Modulation,
-};
-
 use crate::{
     bus::Bus,
     error::RadioError,
     frame::Frame,
+    fsk_frontend,
+    modulation::{FskModulation, FskSymbolRate, Modulation, OfdmModulation, QpskModulation},
     radio::Band,
     regs::{self, BasebandInterrupt, BasebandInterruptMask, RegisterAddress, RG_BBCX_FRAME_SIZE},
 };
@@ -175,7 +172,7 @@ where
             Modulation::Off => Ok(()),
             Modulation::Ofdm(ofdm) => self.configure_ofdm(ofdm),
             Modulation::Qpsk(qpsk) => self.configure_qpsk(qpsk),
-            _ => Err(RadioError::IncorrectConfig),
+            Modulation::Fsk(fsk) => self.configure_fsk(fsk),
         }
     }
 
@@ -230,11 +227,65 @@ where
         self.bus
             .write_reg_u8(Self::abs_reg(regs::RG_BBCX_OFDMPHRTX), modulation.mcs as u8)?;
 
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_OFDMPHRRX), modulation.mcs as u8)?;
+
         // PDT (OFDMSW.PDT, bits 7:5) is derived per bandwidth option per datasheet Table 6-93;
         // bit 4 (RXO) enables receiver override.
         let ofdm_switches: u8 = (modulation.opt.recommended_pdt() << 5) | 0b10000;
         self.bus
             .write_reg_u8(Self::abs_reg(regs::RG_BBCX_OFDMSW), ofdm_switches)?;
+
+        Ok(())
+    }
+
+    fn configure_fsk(&mut self, modulation: &FskModulation) -> Result<(), RadioError> {
+        let pl = fsk_frontend::fsk_preamble_octets(modulation.srate);
+        let rpc = fsk_frontend::fsk_rpc_on_us(modulation.srate);
+        let (pe0, pe1, pe2) = fsk_frontend::fsk_pe_regs(modulation.srate);
+
+        self.bus.write_reg_u8(
+            Self::abs_reg(regs::RG_BBCX_FSKC0),
+            fsk_frontend::fskc0_byte(modulation.mod_idx),
+        )?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKC1), modulation.srate as u8)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKC2), 0x41)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKC3), 0x81)?;
+        // Uncoded IEEE on both SFD hypotheses (Table 6-80/81).
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKC4), 0x00)?;
+        // TX uses longer preamble (RIOT FSK_prepare_tx); RX tolerates it.
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPLL), pl.saturating_mul(8))?;
+        // IEEE PHR: data whitening on, SFD0 (reset default 0x04).
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPHRTX), 0x04)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPHRRX), 0x00)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKRPC), 0x05)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKRPCONT), rpc)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKRPCOFFT), rpc)?;
+        let fskdm = if modulation.srate == FskSymbolRate::K50 {
+            0x01
+        } else {
+            0x03
+        };
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKDM), fskdm)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPE0), pe0)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPE1), pe1)?;
+        self.bus
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPE2), pe2)?;
+
+        self.set_fcs(true)?;
 
         Ok(())
     }
@@ -248,6 +299,12 @@ where
 
         self.bus.modify_reg_u8(
             Self::abs_reg(regs::RG_BBCX_OQPSKPHRTX),
+            0b0000_1110,
+            (modulation.mode as u8) << 1,
+        )?;
+
+        self.bus.modify_reg_u8(
+            Self::abs_reg(regs::RG_BBCX_OQPSKPHRRX),
             0b0000_1110,
             (modulation.mode as u8) << 1,
         )?;

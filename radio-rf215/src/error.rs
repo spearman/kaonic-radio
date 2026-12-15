@@ -6,6 +6,8 @@ pub enum RadioError {
     IncorrectState,
     CommunicationFailure,
     Timeout,
+    /// PLL failed to lock after in-state channel retune (TRXERR).
+    PllLock,
 }
 
 impl From<BusError> for RadioError {
