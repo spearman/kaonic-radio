@@ -9,6 +9,17 @@ use crate::regs::{
     self, BasebandInterrupt, BasebandInterruptMask, RadioInterruptMask, RegisterAddress,
 };
 
+/// A frame received by [`Transreceiver::bb_receive_timed`].
+#[derive(Debug, Clone, Copy)]
+pub struct RxTimed {
+    /// Last-packet RSSI in dBm.
+    pub rssi: i8,
+    /// The caller's clock when the frame end (RXFE) was seen.
+    pub rxfe: u64,
+    /// RXFE was seen while waiting, so `rxfe` is accurate. False if it was already pending.
+    pub live: bool,
+}
+
 #[derive(Debug)]
 pub struct Band09;
 #[derive(Debug)]
@@ -214,6 +225,31 @@ impl<B: Band, I: Bus + Clone> Transreceiver<B, I> {
         } else {
             Err(RadioError::Timeout)
         }
+    }
+
+    /// [`bb_receive`](Self::bb_receive), also timing the frame end (RXFE) with the caller's
+    /// clock: `now` is read the moment RXFE is seen, before the frame is read out. If RXFE was
+    /// already pending when called, the frame ended earlier at an unknown time and the result
+    /// isn't `live`.
+    pub fn bb_receive_timed(
+        &mut self,
+        frame: &mut BasebandFrame,
+        timeout: core::time::Duration,
+        mut now: impl FnMut() -> u64,
+    ) -> Result<RxTimed, RadioError> {
+        let live = !self
+            .baseband
+            .irq_pending(BasebandInterrupt::ReceiverFrameEnd)?;
+        if !self
+            .baseband
+            .wait_irq(BasebandInterrupt::ReceiverFrameEnd, timeout)
+        {
+            return Err(RadioError::Timeout);
+        }
+        let rxfe = now();
+        let rssi = self.read_rx_rssi_dbm();
+        self.baseband.load_rx(frame)?;
+        Ok(RxTimed { rssi, rxfe, live })
     }
 
     /// RSSI from RFXX register; EDV/raw fallbacks when register is stale (127).

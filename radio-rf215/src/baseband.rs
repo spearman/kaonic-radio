@@ -329,6 +329,13 @@ where
         Ok(self)
     }
 
+    /// Whether `irq` has fired and not yet been taken by a wait. Reads the IRQ register; any
+    /// interrupts found stay pending for later waits.
+    pub fn irq_pending(&mut self, irq: BasebandInterrupt) -> Result<bool, RadioError> {
+        self.update_irqs()?;
+        Ok(self.irqs.has_irq(irq))
+    }
+
     pub fn wait_irq(&mut self, irq: BasebandInterrupt, timeout: core::time::Duration) -> bool {
         self.wait_irqs(BasebandInterruptMask::new().add_irq(irq).build(), timeout)
     }
