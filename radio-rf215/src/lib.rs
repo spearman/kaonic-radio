@@ -313,6 +313,18 @@ impl<I: Bus + Clone> Rf215<I> {
         self.frontend_24 = band24;
     }
 
+    /// Sets both cores' FSK preamble length (`None` = driver default: 8× the IEEE length, for
+    /// a duty-cycled receiver) and receiver power saving (FSKRPC). An always-on receiver can
+    /// use a short preamble with power saving off. Applied on the next FSK configure.
+    pub fn set_fsk_preamble(&mut self, octets: Option<u8>, rx_power_saving: bool) {
+        self.trx_09
+            .baseband()
+            .set_fsk_preamble(octets, rx_power_saving);
+        self.trx_24
+            .baseband()
+            .set_fsk_preamble(octets, rx_power_saving);
+    }
+
     /// Configure the front-end control pads (RFn_PADFE) of the active band's core with the
     /// modes set by `set_frontend_pads`.
     pub fn setup_frontend_active(&mut self) -> Result<(), RadioError> {

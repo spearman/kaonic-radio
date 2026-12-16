@@ -50,6 +50,10 @@ where
     _band: PhantomData<B>,
     bus: I,
     irqs: BasebandInterruptMask,
+    /// FSK preamble length in octets; `None` = the driver default (see `configure_fsk`).
+    fsk_preamble: Option<u8>,
+    /// FSK receiver preamble power saving (FSKRPC), which relies on a long preamble.
+    fsk_rx_power_saving: bool,
 }
 
 impl<B, I> Baseband<B, I>
@@ -62,7 +66,17 @@ where
             _band: PhantomData::default(),
             bus,
             irqs: BasebandInterruptMask::new(),
+            fsk_preamble: None,
+            fsk_rx_power_saving: true,
         }
+    }
+
+    /// FSK preamble length (`None` = driver default: 8× the IEEE length, for a duty-cycled
+    /// receiver) and receiver power saving. A short preamble needs power saving off. Applied
+    /// on the next FSK configure.
+    pub fn set_fsk_preamble(&mut self, octets: Option<u8>, rx_power_saving: bool) {
+        self.fsk_preamble = octets;
+        self.fsk_rx_power_saving = rx_power_saving;
     }
 
     pub fn setup_irq(&mut self, irq_mask: BasebandInterruptMask) -> Result<(), RadioError> {
@@ -257,16 +271,18 @@ where
         // Uncoded IEEE on both SFD hypotheses (Table 6-80/81).
         self.bus
             .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKC4), 0x00)?;
-        // TX uses longer preamble (RIOT FSK_prepare_tx); RX tolerates it.
+        // Default: TX uses longer preamble (RIOT FSK_prepare_tx); RX tolerates it.
+        let pll = self.fsk_preamble.unwrap_or(pl.saturating_mul(8));
         self.bus
-            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPLL), pl.saturating_mul(8))?;
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPLL), pll)?;
         // IEEE PHR: data whitening on, SFD0 (reset default 0x04).
         self.bus
             .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPHRTX), 0x04)?;
         self.bus
             .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKPHRRX), 0x00)?;
+        let rpc_en = if self.fsk_rx_power_saving { 0x05 } else { 0x00 };
         self.bus
-            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKRPC), 0x05)?;
+            .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKRPC), rpc_en)?;
         self.bus
             .write_reg_u8(Self::abs_reg(regs::RG_BBCX_FSKRPCONT), rpc)?;
         self.bus
