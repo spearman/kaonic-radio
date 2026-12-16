@@ -164,24 +164,8 @@ fn parse_modulation(presets: &HashMap<String, toml::Value>, name: &str) -> Optio
                 .and_then(|v| v.as_integer())
                 .unwrap_or(10) as u8;
 
-            let mcs = match mcs_val {
-                0 => OfdmMcs::BpskC1_2_4x,
-                1 => OfdmMcs::BpskC1_2_2x,
-                2 => OfdmMcs::QpskC1_2_2x,
-                3 => OfdmMcs::QpskC1_2,
-                4 => OfdmMcs::QpskC3_4,
-                5 => OfdmMcs::QamC1_2,
-                6 => OfdmMcs::QamC3_4,
-                _ => return None,
-            };
-
-            let opt = match opt_val {
-                0 => OfdmBandwidthOption::Option1,
-                1 => OfdmBandwidthOption::Option2,
-                2 => OfdmBandwidthOption::Option3,
-                3 => OfdmBandwidthOption::Option4,
-                _ => return None,
-            };
+            let mcs = OfdmMcs::from_index(mcs_val as usize)?;
+            let opt = OfdmBandwidthOption::from_index(opt_val as usize)?;
 
             Some(Modulation::Ofdm(OfdmModulation {
                 mcs,
@@ -197,22 +181,8 @@ fn parse_modulation(presets: &HashMap<String, toml::Value>, name: &str) -> Optio
                 .and_then(|v| v.as_integer())
                 .unwrap_or(10) as u8;
 
-            let fchip = match chip_val {
-                100 => QpskChipFrequency::Fchip100,
-                200 => QpskChipFrequency::Fchip200,
-                1000 => QpskChipFrequency::Fchip1000,
-                2000 => QpskChipFrequency::Fchip2000,
-                _ => return None,
-            };
-
-            let mode = match rate_val {
-                0 => QpskRateMode::RateMode0,
-                1 => QpskRateMode::RateMode1,
-                2 => QpskRateMode::RateMode2,
-                3 => QpskRateMode::RateMode3,
-                4 => QpskRateMode::RateMode4,
-                _ => return None,
-            };
+            let fchip = QpskChipFrequency::from_kchip(chip_val)?;
+            let mode = QpskRateMode::from_index(rate_val as usize)?;
 
             Some(Modulation::Qpsk(QpskModulation {
                 fchip,

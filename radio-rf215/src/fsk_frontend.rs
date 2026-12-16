@@ -12,10 +12,6 @@ const FSKPE2: [u8; 6] = [0xFC, 0xF0, 0xC0, 0x80, 0xC3, 0xC7];
 const FSK_PL: [u8; 6] = [2, 3, 8, 8, 8, 10];
 const SRATE_10KHZ: [u8; 6] = [5, 10, 15, 20, 30, 40];
 
-fn idx(srate: FskSymbolRate) -> usize {
-    srate as usize
-}
-
 fn half(mod_idx: FskModIndex) -> bool {
     mod_idx == FskModIndex::Half
 }
@@ -48,7 +44,7 @@ fn tx_paramp(srate: FskSymbolRate) -> PaRampTime {
 }
 
 fn tx_lpfcut(srate: FskSymbolRate, mod_half: bool) -> TransmitterCutOff {
-    let i = idx(srate);
+    let i = srate.index();
     if mod_half {
         const T: [TransmitterCutOff; 6] = [
             TransmitterCutOff::Flc80kHz,
@@ -73,7 +69,7 @@ fn tx_lpfcut(srate: FskSymbolRate, mod_half: bool) -> TransmitterCutOff {
 }
 
 fn rx_bw_subghz(srate: FskSymbolRate, mod_half: bool) -> ReceiverBandwidth {
-    let i = idx(srate);
+    let i = srate.index();
     if mod_half {
         const T: [ReceiverBandwidth; 6] = [
             ReceiverBandwidth::Bw160kHzIf250kHz,
@@ -130,7 +126,7 @@ fn tx_rcut(mod_half: bool) -> RelativeCutOff {
 }
 
 pub fn apply_fsk_trx(trx: &mut RadioTransreceiverConfig, fsk: &FskModulation, subghz: bool) {
-    let i = idx(fsk.srate);
+    let i = fsk.srate.index();
     let mod_half = half(fsk.mod_idx);
     let mut rx = RadioReceiverConfig {
         sr: rxdfe_sr(fsk.srate),
@@ -163,37 +159,25 @@ pub fn apply_fsk_trx(trx: &mut RadioTransreceiverConfig, fsk: &FskModulation, su
 }
 
 pub fn fsk_preamble_octets(srate: FskSymbolRate) -> u8 {
-    FSK_PL[idx(srate)]
+    FSK_PL[srate.index()]
 }
 
 pub fn fsk_rpc_on_us(srate: FskSymbolRate) -> u8 {
     let pl = u32::from(fsk_preamble_octets(srate));
-    let srate10 = u32::from(SRATE_10KHZ[idx(srate)]);
+    let srate10 = u32::from(SRATE_10KHZ[srate.index()]);
     u8::try_from(4 * pl * 100 / srate10).unwrap_or(255)
 }
 
 pub fn fsk_pe_regs(srate: FskSymbolRate) -> (u8, u8, u8) {
-    let i = idx(srate);
+    let i = srate.index();
     (FSKPE0[i], FSKPE1[i], FSKPE2[i])
 }
 
 pub fn fskc0_byte(mod_idx: FskModIndex) -> u8 {
-    let midx = match mod_idx {
-        FskModIndex::Half => 0x1,
-        FskModIndex::Full => 0x3,
-    };
     // BT=2.0, MIDXS=1.0 scale, 2-FSK.
-    (3 << 6) | (1 << 4) | (midx << 1)
+    (3 << 6) | (1 << 4) | (mod_idx.midx() << 1)
 }
 
 pub fn fsk_nom_kbps(fsk: &FskModulation) -> f32 {
-    let sym = match fsk.srate {
-        FskSymbolRate::K50 => 50.0,
-        FskSymbolRate::K100 => 100.0,
-        FskSymbolRate::K150 => 150.0,
-        FskSymbolRate::K200 => 200.0,
-        FskSymbolRate::K300 => 300.0,
-        FskSymbolRate::K400 => 400.0,
-    };
-    sym
+    fsk.srate.ksym() as f32
 }

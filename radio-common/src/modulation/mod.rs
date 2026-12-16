@@ -96,6 +96,84 @@ mod tests {
         assert_eq!(fsk(FskSymbolRate::K400, 31).capped(&limits).tx_power(), 16);
         assert_eq!(fsk(FskSymbolRate::K400, 10).capped(&limits).tx_power(), 10);
     }
+
+    #[test]
+    fn indices_are_register_values() {
+        for (i, v) in OfdmMcs::ALL.iter().enumerate() {
+            assert_eq!((v.index(), *v as usize), (i, i));
+            assert_eq!(OfdmMcs::from_index(i), Some(*v));
+        }
+        for (i, v) in OfdmBandwidthOption::ALL.iter().enumerate() {
+            assert_eq!((v.index(), *v as usize), (i, i));
+            assert_eq!(OfdmBandwidthOption::from_index(i), Some(*v));
+        }
+        for (i, v) in QpskChipFrequency::ALL.iter().enumerate() {
+            assert_eq!((v.index(), *v as usize), (i, i));
+            assert_eq!(QpskChipFrequency::from_index(i), Some(*v));
+        }
+        for (i, v) in QpskRateMode::ALL.iter().enumerate() {
+            assert_eq!((v.index(), *v as usize), (i, i));
+            assert_eq!(QpskRateMode::from_index(i), Some(*v));
+        }
+        for (i, v) in FskSymbolRate::ALL.iter().enumerate() {
+            assert_eq!((v.index(), *v as usize), (i, i));
+            assert_eq!(FskSymbolRate::from_index(i), Some(*v));
+        }
+        for (i, v) in FskModIndex::ALL.iter().enumerate() {
+            assert_eq!((v.index(), *v as usize), (i, i));
+            assert_eq!(FskModIndex::from_index(i), Some(*v));
+        }
+        assert_eq!(OfdmMcs::from_index(OfdmMcs::COUNT), None);
+        assert_eq!(
+            OfdmBandwidthOption::from_index(OfdmBandwidthOption::COUNT),
+            None
+        );
+        assert_eq!(
+            QpskChipFrequency::from_index(QpskChipFrequency::COUNT),
+            None
+        );
+        assert_eq!(QpskRateMode::from_index(QpskRateMode::COUNT), None);
+        assert_eq!(FskSymbolRate::from_index(FskSymbolRate::COUNT), None);
+        assert_eq!(FskModIndex::from_index(FskModIndex::COUNT), None);
+    }
+
+    #[test]
+    fn physical_values_round_trip() {
+        let numbers: [u32; 4] = OfdmBandwidthOption::ALL.map(OfdmBandwidthOption::number);
+        assert_eq!(numbers, [1, 2, 3, 4]);
+        for v in OfdmBandwidthOption::ALL {
+            assert_eq!(OfdmBandwidthOption::from_number(v.number()), Some(v));
+        }
+        assert_eq!(OfdmBandwidthOption::from_number(0), None);
+        assert_eq!(OfdmBandwidthOption::from_number(5), None);
+
+        assert_eq!(
+            QpskChipFrequency::ALL.map(QpskChipFrequency::kchip),
+            [100, 200, 1000, 2000]
+        );
+        for v in QpskChipFrequency::ALL {
+            assert_eq!(QpskChipFrequency::from_kchip(v.kchip()), Some(v));
+        }
+        assert_eq!(QpskChipFrequency::from_kchip(0), None);
+        assert_eq!(QpskChipFrequency::from_kchip(500), None);
+
+        assert_eq!(
+            FskSymbolRate::ALL.map(FskSymbolRate::ksym),
+            [50, 100, 150, 200, 300, 400]
+        );
+        for v in FskSymbolRate::ALL {
+            assert_eq!(FskSymbolRate::from_ksym(v.ksym()), Some(v));
+        }
+        assert_eq!(FskSymbolRate::from_ksym(0), None);
+        assert_eq!(FskSymbolRate::from_ksym(250), None);
+
+        assert_eq!(FskModIndex::ALL.map(FskModIndex::midx), [1, 3]);
+        for v in FskModIndex::ALL {
+            assert_eq!(FskModIndex::from_midx(v.midx()), Some(v));
+        }
+        assert_eq!(FskModIndex::from_midx(0), None);
+        assert_eq!(FskModIndex::from_midx(2), None);
+    }
 }
 
 impl fmt::Display for Modulation {

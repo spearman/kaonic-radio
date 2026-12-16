@@ -15,6 +15,31 @@ pub enum OfdmMcs {
 impl OfdmMcs {
     /// MCS 0 to 6.
     pub const COUNT: usize = 7;
+
+    /// Every MCS, in register order.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::BpskC1_2_4x,
+        Self::BpskC1_2_2x,
+        Self::QpskC1_2_2x,
+        Self::QpskC1_2,
+        Self::QpskC3_4,
+        Self::QamC1_2,
+        Self::QamC3_4,
+    ];
+
+    /// The MCS with register value (OFDMPHRTX.MCS) `i`, 0 to 6.
+    pub const fn from_index(i: usize) -> Option<Self> {
+        if i < Self::COUNT {
+            Some(Self::ALL[i])
+        } else {
+            None
+        }
+    }
+
+    /// The register value, 0 to 6.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -28,6 +53,40 @@ pub enum OfdmBandwidthOption {
 }
 
 impl OfdmBandwidthOption {
+    /// Options 1 to 4.
+    pub const COUNT: usize = 4;
+
+    /// Every option, in register order.
+    pub const ALL: [Self; Self::COUNT] =
+        [Self::Option1, Self::Option2, Self::Option3, Self::Option4];
+
+    /// The option with register value (OFDMC.OPT) `i`, 0 to 3.
+    pub const fn from_index(i: usize) -> Option<Self> {
+        if i < Self::COUNT {
+            Some(Self::ALL[i])
+        } else {
+            None
+        }
+    }
+
+    /// The register value, 0 to 3.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The option with the number the datasheet gives it, 1 to 4.
+    pub const fn from_number(n: u32) -> Option<Self> {
+        match n {
+            1..=4 => Self::from_index(n as usize - 1),
+            _ => None,
+        }
+    }
+
+    /// The number the datasheet gives the option, 1 to 4.
+    pub const fn number(self) -> u32 {
+        self as u32 + 1
+    }
+
     /// Recommended preamble detection threshold (OFDMSW.PDT) for this bandwidth option,
     /// per AT86RF215 datasheet Table 6-93.
     pub const fn recommended_pdt(&self) -> u8 {

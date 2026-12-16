@@ -52,121 +52,6 @@ fn bytes_to_frame(data: &[u8]) -> ProtoFrame {
 // Helpers — enum conversions (proto ↔ radio-common)
 //***********************************************************************************************//
 
-fn ofdm_mcs_from_u32(v: u32) -> OfdmMcs {
-    match v {
-        0 => OfdmMcs::BpskC1_2_4x,
-        1 => OfdmMcs::BpskC1_2_2x,
-        2 => OfdmMcs::QpskC1_2_2x,
-        3 => OfdmMcs::QpskC1_2,
-        4 => OfdmMcs::QpskC3_4,
-        5 => OfdmMcs::QamC1_2,
-        6 => OfdmMcs::QamC3_4,
-        _ => OfdmMcs::QpskC1_2,
-    }
-}
-
-fn ofdm_mcs_to_u32(mcs: &OfdmMcs) -> u32 {
-    match mcs {
-        OfdmMcs::BpskC1_2_4x => 0,
-        OfdmMcs::BpskC1_2_2x => 1,
-        OfdmMcs::QpskC1_2_2x => 2,
-        OfdmMcs::QpskC1_2 => 3,
-        OfdmMcs::QpskC3_4 => 4,
-        OfdmMcs::QamC1_2 => 5,
-        OfdmMcs::QamC3_4 => 6,
-    }
-}
-
-fn ofdm_opt_from_u32(v: u32) -> OfdmBandwidthOption {
-    match v {
-        0 => OfdmBandwidthOption::Option1,
-        1 => OfdmBandwidthOption::Option2,
-        2 => OfdmBandwidthOption::Option3,
-        3 => OfdmBandwidthOption::Option4,
-        _ => OfdmBandwidthOption::Option1,
-    }
-}
-
-fn ofdm_opt_to_u32(opt: &OfdmBandwidthOption) -> u32 {
-    match opt {
-        OfdmBandwidthOption::Option1 => 0,
-        OfdmBandwidthOption::Option2 => 1,
-        OfdmBandwidthOption::Option3 => 2,
-        OfdmBandwidthOption::Option4 => 3,
-    }
-}
-
-fn qpsk_fchip_from_u32(v: u32) -> QpskChipFrequency {
-    match v {
-        0 => QpskChipFrequency::Fchip100,
-        1 => QpskChipFrequency::Fchip200,
-        2 => QpskChipFrequency::Fchip1000,
-        3 => QpskChipFrequency::Fchip2000,
-        _ => QpskChipFrequency::Fchip100,
-    }
-}
-
-fn qpsk_fchip_to_u32(fchip: &QpskChipFrequency) -> u32 {
-    match fchip {
-        QpskChipFrequency::Fchip100 => 0,
-        QpskChipFrequency::Fchip200 => 1,
-        QpskChipFrequency::Fchip1000 => 2,
-        QpskChipFrequency::Fchip2000 => 3,
-    }
-}
-
-fn qpsk_mode_from_u32(v: u32) -> QpskRateMode {
-    match v {
-        0 => QpskRateMode::RateMode0,
-        1 => QpskRateMode::RateMode1,
-        2 => QpskRateMode::RateMode2,
-        3 => QpskRateMode::RateMode3,
-        4 => QpskRateMode::RateMode4,
-        _ => QpskRateMode::RateMode0,
-    }
-}
-
-fn qpsk_mode_to_u32(mode: &QpskRateMode) -> u32 {
-    match mode {
-        QpskRateMode::RateMode0 => 0,
-        QpskRateMode::RateMode1 => 1,
-        QpskRateMode::RateMode2 => 2,
-        QpskRateMode::RateMode3 => 3,
-        QpskRateMode::RateMode4 => 4,
-    }
-}
-
-fn fsk_srate_from_u32(v: u32) -> FskSymbolRate {
-    match v {
-        0 => FskSymbolRate::K50,
-        1 => FskSymbolRate::K100,
-        2 => FskSymbolRate::K150,
-        3 => FskSymbolRate::K200,
-        4 => FskSymbolRate::K300,
-        5 => FskSymbolRate::K400,
-        _ => FskSymbolRate::K50,
-    }
-}
-
-fn fsk_srate_to_u32(srate: &FskSymbolRate) -> u32 {
-    *srate as u32
-}
-
-/// `midx` is the FSKC0.MIDX register value: 1 = 0.5, 3 = 1.0 (the two indices supported).
-fn fsk_mod_idx_from_u32(v: u32) -> FskModIndex {
-    match v {
-        1 => FskModIndex::Half,
-        _ => FskModIndex::Full,
-    }
-}
-
-fn fsk_mod_idx_to_u32(mod_idx: &FskModIndex) -> u32 {
-    match mod_idx {
-        FskModIndex::Half => 1,
-        FskModIndex::Full => 3,
-    }
-}
-
 fn acceleration_from_proto(v: i32) -> Accelerator {
     match ProtoAcceleration::try_from(v) {
         Ok(ProtoAcceleration::Hardware) => Accelerator::Hardware,
@@ -212,20 +97,20 @@ fn antenna_to_proto(antenna: &Antenna) -> i32 {
 fn modulation_to_proto(module: i32, modulation: &Modulation) -> RadioModulation {
     let variant = match modulation {
         Modulation::Ofdm(o) => Some(ProtoModulation::Ofdm(RadioModulationOfdm {
-            mcs: ofdm_mcs_to_u32(&o.mcs),
-            opt: ofdm_opt_to_u32(&o.opt),
+            mcs: o.mcs.index() as u32,
+            opt: o.opt.index() as u32,
             // PDT is derived from the bandwidth option; report the value actually used.
             pdt: o.opt.recommended_pdt() as u32,
             tx_power: o.tx_power as u32,
         })),
         Modulation::Qpsk(q) => Some(ProtoModulation::Qpsk(RadioModulationQpsk {
-            chip_freq: qpsk_fchip_to_u32(&q.fchip),
-            rate_mode: qpsk_mode_to_u32(&q.mode),
+            chip_freq: q.fchip.index() as u32,
+            rate_mode: q.mode.index() as u32,
             tx_power: q.tx_power as u32,
         })),
         Modulation::Fsk(fsk) => Some(ProtoModulation::Fsk(RadioModulationFsk {
-            srate: fsk_srate_to_u32(&fsk.srate),
-            midx: fsk_mod_idx_to_u32(&fsk.mod_idx),
+            srate: fsk.srate.index() as u32,
+            midx: fsk.mod_idx.midx() as u32,
             ..Default::default()
         })),
         Modulation::Off => None,
@@ -239,20 +124,25 @@ fn modulation_to_proto(module: i32, modulation: &Modulation) -> RadioModulation 
 fn modulation_from_proto(req: &RadioModulation) -> Modulation {
     match &req.modulation {
         Some(ProtoModulation::Ofdm(o)) => Modulation::Ofdm(OfdmModulation {
-            mcs: ofdm_mcs_from_u32(o.mcs),
-            opt: ofdm_opt_from_u32(o.opt),
+            mcs: OfdmMcs::from_index(o.mcs as usize).unwrap_or(OfdmMcs::QpskC1_2),
+            opt: OfdmBandwidthOption::from_index(o.opt as usize)
+                .unwrap_or(OfdmBandwidthOption::Option1),
             // PDT is no longer a user parameter; it is derived from the bandwidth option.
             tx_power: u8::try_from(o.tx_power).unwrap_or(u8::MAX),
         }),
         Some(ProtoModulation::Qpsk(q)) => Modulation::Qpsk(QpskModulation {
-            fchip: qpsk_fchip_from_u32(q.chip_freq),
-            mode: qpsk_mode_from_u32(q.rate_mode),
+            fchip: QpskChipFrequency::from_index(q.chip_freq as usize)
+                .unwrap_or(QpskChipFrequency::Fchip100),
+            mode: QpskRateMode::from_index(q.rate_mode as usize).unwrap_or(QpskRateMode::RateMode0),
             tx_power: u8::try_from(q.tx_power).unwrap_or(u8::MAX),
         }),
         // The FSK message has no tx_power field: the default is used (then capped to the board limit).
         Some(ProtoModulation::Fsk(f)) => Modulation::Fsk(FskModulation {
-            srate: fsk_srate_from_u32(f.srate),
-            mod_idx: fsk_mod_idx_from_u32(f.midx),
+            srate: FskSymbolRate::from_index(f.srate as usize).unwrap_or(FskSymbolRate::K50),
+            mod_idx: u8::try_from(f.midx)
+                .ok()
+                .and_then(FskModIndex::from_midx)
+                .unwrap_or(FskModIndex::Full),
             ..Default::default()
         }),
         None => Modulation::Off,
